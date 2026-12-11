@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solar Forecast Tester</title>
+<style>
+:root{
+  --bg:#f5f6f8; --card:#fff; --text:#1c2230; --muted:#6b7385; --line:#e3e6ec; --soft:#f0f2f6;
+  --c-ens:#e8890c; --c-lstm:#2563eb; --c-cnn:#16a34a; --c-tf:#9333ea; --c-hist:#334155;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#12151c; --card:#1b2029; --text:#e8ebf2; --muted:#98a1b3; --line:#2b3240; --soft:#242a35; --c-hist:#cbd5e1; }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:16px 24px;border-bottom:1px solid var(--line);background:var(--card)}
+h1{font-size:18px;margin:0}
+h2{font-size:14px;margin:0 0 12px}
+.pill{font-size:12px;padding:3px 10px;border-radius:99px;background:var(--soft);color:var(--muted)}
+main{display:grid;grid-template-columns:360px 1fr;gap:16px;padding:16px 24px;max-width:1200px;margin:0 auto}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.muted{color:var(--muted);font-size:13px}
+.presets{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+button,select,input[type=date]{font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+button{cursor:pointer}
+button:hover{background:var(--soft)}
+button.on{border-color:var(--c-ens);box-shadow:inset 0 0 0 1px var(--c-ens)}
+.row{display:grid;grid-template-columns:1fr 90px;gap:8px}
+.row label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.slider{margin-bottom:10px}
+.slider label{display:flex;justify-content:space-between;font-size:13px}
+.slider output{font-variant-numeric:tabular-nums;color:var(--muted)}
+.slider input{width:100%;accent-color:var(--c-ens)}
+a{color:var(--c-lstm);font-size:13px}
+.big{font-size:44px;font-weight:700;color:var(--c-ens);font-variant-numeric:tabular-nums;line-height:1.1;margin:4px 0}
+.models{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+@media (max-width:600px){.models{grid-template-columns:1fr}}
+.m{border:1px solid var(--line);border-radius:10px;padding:10px 12px;border-left-width:4px}
+.m b{display:block;font-size:12px;color:var(--muted);font-weight:600}
+.m span{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+.m small{display:block;color:var(--muted)}
+.error,.warn{border-radius:10px;padding:10px 14px;font-size:13px}
+.error{background:#fee2e2;color:#991b1b}
+.warn{background:#fef3c7;color:#92400e;white-space:pre-wrap}
+svg{width:100%;height:auto;display:block;font-family:inherit}
+.legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:8px;font-size:12px;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{padding:6px 10px;text-align:right;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1>Solar Forecast Tester</h1>
+  <span class="pill" id="status">memuat…</span>
+</header>
+
+<main>
+  <section class="col">
+    <div class="card">
+      <h2>1. Skenario cepat</h2>
+      <div class="presets">
+        <button data-preset="sunny">☀️ Cerah Terik</button>
+        <button data-preset="cloudy">⛅ Berawan</button>
+        <button data-preset="rainy">🌧️ Mendung/Hujan</button>
+        <button data-preset="dusk">🌇 Menjelang Malam</button>
+      </div>
+      <div class="row">
+        <label>Tanggal jam terakhir<input type="date" id="date"></label>
+        <label>Jam<select id="hour"></select></label>
+      </div>
+      <p class="muted" style="margin:10px 0 0">Data 24 jam dibuat otomatis dan diskalakan dari statistik scaler (perkiraan, bukan data asli).</p>
+    </div>
+
+    <div class="card">
+      <h2>2. Edit manual jam terakhir</h2>
+      <div id="sliders"></div>
+    </div>
+
+    <div class="card">
+      <h2>3. Upload CSV</h2>
+      <input type="file" id="csv" accept=".csv"><br>
+      <p class="muted" style="margin:8px 0">Kolom: timestamp, SolarGeneration, ApparentTemperature, AirTemperature, DewPointTemperature, RelativeHumidity (min. 24 baris per jam).</p>
+      <a href="/api/sample-csv" download>Unduh contoh CSV</a>
+    </div>
+  </section>
+
+  <section class="col">
+    <div id="warn" class="warn" hidden></div>
+    <div id="error" class="error" hidden></div>
+
+    <div class="card">
+      <div class="muted">Prediksi Ensemble untuk <b id="nextTs">—</b></div>
+      <div class="big" id="ens">—</div>
+      <div class="muted" id="delta">&nbsp;</div>
+      <div class="models" id="models"></div>
+    </div>
+
+    <div class="card">
+      <h2>24 jam historis + prediksi jam ke-25</h2>
+      <div id="chart"></div>
+      <div class="legend" id="legend"></div>
+    </div>
+
+    <div class="card" id="metricsCard" hidden>
+      <h2>Evaluasi model (hasil_akhir.csv)</h2>
+      <div id="metrics"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const WINDOW = 24;
+const FEAT = ["SolarGeneration","ApparentTemperature","AirTemperature","DewPointTemperature","RelativeHumidity"];
+const LABELS = {SolarGeneration:"SolarGeneration", ApparentTemperature:"Apparent Temp",
+  AirTemperature:"Air Temp", DewPointTemperature:"Dew Point", RelativeHumidity:"Relative Humidity (%)"};
+const MODELS = [
+  {key:"lstm", label:"LSTM", color:"var(--c-lstm)", dx:-16},
+  {key:"cnn_bilstm_attn", label:"CNN-BiLSTM-Attn", color:"var(--c-cnn)", dx:-8},
+  {key:"transformer", label:"Transformer", color:"var(--c-tf)", dx:0},
+  {key:"ensemble", label:"Ensemble", color:"var(--c-ens)", dx:10},
+];
+const PRESETS = {
+  sunny:  {hour:12, gen:1.0,  noise:0,    t:0.8,  h:-0.8, d:0.0},
+  cloudy: {hour:12, gen:0.5,  noise:0.35, t:0.0,  h:0.2,  d:0.0},
+  rainy:  {hour:12, gen:0.12, noise:0.2,  t:-1.0, h:1.2,  d:0.3},
+  dusk:   {hour:17, gen:0.9,  noise:0,    t:0.5,  h:-0.3, d:0.0},
+};
+const state = {rows:[], stats:{}, timer:null, reqId:0};
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2,"0");
+const fmt = v => v==null ? "—" : v.toFixed(3);
+const fmtTs = d => `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:00:00`;
+
+/* ---------- pembuatan data skenario ---------- */
+function endMs(){
+  const [y,m,d] = $("date").value.split("-").map(Number);
+  return Date.UTC(y, m-1, d, +$("hour").value);
+}
+function buildRows(p){
+  const S = state.stats, end = endMs();
+  const peak = Math.max(S.SolarGeneration.mean + 2.2*S.SolarGeneration.sd, 0.1);
+  const rows = [];
+  for(let i=WINDOW-1; i>=0; i--){
+    const dt = new Date(end - i*3600e3), h = dt.getUTCHours();
+    const day = Math.max(0, Math.sin(Math.PI*(h-6)/12));
+    const di = Math.cos(2*Math.PI*(h-15)/24);
+    const r = n => Math.round(n*1000)/1000;
+    rows.push({
+      timestamp: fmtTs(dt),
+      SolarGeneration: r(Math.max(0, peak*day*p.gen*(1 + p.noise*Math.sin(h*1.7+1)))),
+      ApparentTemperature: r(S.ApparentTemperature.mean + S.ApparentTemperature.sd*(p.t + 0.8*di + 0.1)),
+      AirTemperature: r(S.AirTemperature.mean + S.AirTemperature.sd*(p.t + 0.8*di)),
+      DewPointTemperature: r(S.DewPointTemperature.mean + S.DewPointTemperature.sd*(p.d + 0.2*di)),
+      RelativeHumidity: r(Math.min(100, Math.max(5, S.RelativeHumidity.mean + S.RelativeHumidity.sd*(p.h - 0.8*di)))),
+    });
+  }
+  return rows;
+}
+function retime(){
+  const end = endMs();
+  state.rows.forEach((r,i) => r.timestamp = fmtTs(new Date(end - (WINDOW-1-i)*3600e3)));
+}
+
+/* ---------- slider jam terakhir ---------- */
+function rangeOf(f){
+  const s = state.stats[f];
+  if(f==="SolarGeneration") return [0, Math.max(s.mean + 3*s.sd, 0.1)];
+  if(f==="RelativeHumidity") return [Math.max(0, s.mean - 3*s.sd), 100];
+  return [s.mean - 3*s.sd, s.mean + 3*s.sd];
+}
+function buildSliders(){
+  const box = $("sliders"); box.innerHTML = "";
+  FEAT.forEach(f=>{
+    const w = document.createElement("div"); w.className = "slider";
+    w.innerHTML = `<label><span>${LABELS[f]}</span><output id="o_${f}"></output></label><input type="range" id="s_${f}" step="any">`;
+    box.appendChild(w);
+    w.querySelector("input").addEventListener("input", e=>{
+      const v = +e.target.value;
+      state.rows[state.rows.length-1][f] = v;
+      $("o_"+f).textContent = v.toFixed(2);
+      setActive(null); schedule();
+    });
+  });
+}
+function syncSliders(){
+  const last = state.rows[state.rows.length-1];
+  FEAT.forEach(f=>{
+    const [lo,hi] = rangeOf(f), v = last[f], inp = $("s_"+f);
+    inp.min = Math.min(lo,v); inp.max = Math.max(hi,v); inp.value = v;
+    $("o_"+f).textContent = v.toFixed(2);
+  });
+}
+function setActive(name){
+  document.querySelectorAll("[data-preset]").forEach(b=>b.classList.toggle("on", b.dataset.preset===name));
+}
+
+/* ---------- prediksi ---------- */
+function schedule(){ clearTimeout(state.timer); state.timer = setTimeout(predict, 250); }
+function showError(msg){ const e=$("error"); e.textContent=msg||""; e.hidden=!msg; }
+function errText(j){ return typeof j.detail==="string" ? j.detail : JSON.stringify(j.detail||j); }
+
+async function predict(){
+  const id = ++state.reqId;
+  try{
+    const r = await fetch("/api/predict",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({rows:state.rows})});
+    const j = await r.json();
+    if(id !== state.reqId) return;
+    if(!r.ok) throw new Error(errText(j));
+    showResult(j);
+  }catch(e){ showError(e.message); }
+}
+
+function showResult(j){
+  showError("");
+  const p = j.predictions, last = j.history[j.history.length-1].SolarGeneration;
+  $("nextTs").textContent = j.next_timestamp.replace("T"," ").slice(0,16);
+  $("ens").textContent = fmt(p.ensemble);
+  const d = p.ensemble - last;
+  $("delta").textContent = `${d>=0?"+":""}${d.toFixed(3)} dibanding jam terakhir (${fmt(last)})`;
+  $("models").innerHTML = MODELS.filter(m=>m.key!=="ensemble").map(m=>{
+    const v = p[m.key], dv = v==null ? null : v-last;
+    return `<div class="m" style="border-left-color:${m.color}"><b>${m.label}</b><span>${fmt(v)}</span>
+      <small>${dv==null ? "tidak dimuat" : (dv>=0?"+":"")+dv.toFixed(3)+" vs jam terakhir"}</small></div>`;
+  }).join("");
+  $("chart").innerHTML = renderChart(j.history, p);
+}
+
+/* ---------- grafik SVG ---------- */
+function renderChart(rows, preds){
+  const W=760, H=320, L=52, R=30, T=16, B=40, n=rows.length;
+  const gens = rows.map(r=>r.SolarGeneration);
+  const pv = MODELS.map(m=>preds[m.key]).filter(v=>v!=null);
+  const ymax = Math.max(...gens, ...pv, 0.001)*1.1;
+  const x = i => L + (W-L-R)*i/n, y = v => T + (H-T-B)*(1 - v/ymax);
+  const txt = "font-size='11' style='fill:var(--muted)'";
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik historis dan prediksi">`;
+  for(let k=0;k<=4;k++){
+    const v = ymax*k/4;
+    s += `<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--line)"/>`;
+    s += `<text x="${L-8}" y="${y(v)+4}" text-anchor="end" ${txt}>${+v.toFixed(2)}</text>`;
+  }
+  rows.forEach((r,i)=>{
+    if((n-1-i)%4===0) s += `<text x="${x(i)}" y="${H-18}" text-anchor="middle" ${txt}>${r.timestamp.slice(11,16)}</text>`;
+  });
+  s += `<text x="${x(n)}" y="${H-18}" text-anchor="middle" font-size="11" font-weight="700" style="fill:var(--c-ens)">+1 jam</text>`;
+  s += `<polyline fill="none" stroke-width="2" style="stroke:var(--c-hist)" points="${rows.map((r,i)=>x(i)+","+y(r.SolarGeneration)).join(" ")}"/>`;
+  rows.forEach((r,i)=>{
+    s += `<circle cx="${x(i)}" cy="${y(r.SolarGeneration)}" r="2.5" style="fill:var(--c-hist)"><title>${r.timestamp.slice(11,16)}: ${r.SolarGeneration}</title></circle>`;
+  });
+  const x0 = x(n-1), y0 = y(gens[n-1]);
+  MODELS.forEach(m=>{
+    const v = preds[m.key]; if(v==null) return;
+    const px = x(n)+m.dx, py = y(v), big = m.key==="ensemble";
+    s += `<line x1="${x0}" y1="${y0}" x2="${px}" y2="${py}" stroke-dasharray="4 3" style="stroke:${m.color}"/>`;
+    s += `<circle cx="${px}" cy="${py}" r="${big?7:5}" style="fill:${m.color};stroke:var(--card);stroke-width:2"><title>${m.label}: ${v.toFixed(3)}</title></circle>`;
+  });
+  return s + "</svg>";
+}
+function renderLegend(){
+  $("legend").innerHTML = `<span><i style="background:var(--c-hist)"></i>Historis</span>` +
+    MODELS.map(m=>`<span><i style="background:${m.color}"></i>${m.label}</span>`).join("");
+}
+
+/* ---------- metrik ---------- */
+async function loadMetrics(){
+  try{
+    const m = await (await fetch("/api/metrics")).json();
+    if(!m.length) return;
+    const cols = Object.keys(m[0]);
+    $("metrics").innerHTML = "<table><thead><tr>" + cols.map(c=>`<th>${c}</th>`).join("") + "</tr></thead><tbody>" +
+      m.map(r=>"<tr>"+cols.map(c=>`<td>${r[c]}</td>`).join("")+"</tr>").join("") + "</tbody></table>";
+    $("metricsCard").hidden = false;
+  }catch(_){}
+}
+
+/* ---------- event ---------- */
+document.querySelectorAll("[data-preset]").forEach(b=>b.addEventListener("click", ()=>{
+  const p = PRESETS[b.dataset.preset];
+  $("hour").value = p.hour;
+  state.rows = buildRows(p);
+  setActive(b.dataset.preset); syncSliders(); predict();
+}));
+["date","hour"].forEach(id=>$(id).addEventListener("change", ()=>{
+  if(!$("date").value || !state.rows.length) return;
+  retime(); predict();
+}));
+$("csv").addEventListener("change", async e=>{
+  const f = e.target.files[0]; if(!f) return;
+  const fd = new FormData(); fd.append("file", f);
+  try{
+    const r = await fetch("/api/predict-csv",{method:"POST",body:fd});
+    const j = await r.json();
+    if(!r.ok) throw new Error(errText(j));
+    state.rows = j.history;
+    const ts = j.history[j.history.length-1].timestamp;
+    $("date").value = ts.slice(0,10); $("hour").value = +ts.slice(11,13);
+    setActive(null); syncSliders(); showResult(j);
+  }catch(err){ showError(err.message); }
+  e.target.value = "";
+});
+
+/* ---------- init ---------- */
+async function init(){
+  for(let h=0;h<24;h++) $("hour").insertAdjacentHTML("beforeend", `<option value="${h}">${pad(h)}:00</option>`);
+  const t = new Date();
+  $("date").value = `${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}`;
+  renderLegend();
+  try{
+    const meta = await (await fetch("/api/meta")).json();
+    if(meta.fatal){ $("status").textContent = "gagal memuat"; showError(meta.fatal); return; }
+    meta.features.slice(0,5).forEach((f,i)=> state.stats[f] = {mean:meta.mean[i], sd:meta.scale[i]});
+    $("status").textContent = `${meta.models.length}/3 model dimuat`;
+    const errs = Object.entries(meta.errors||{});
+    if(errs.length){ const w=$("warn"); w.hidden=false; w.textContent = "Model gagal dimuat:\n" + errs.map(([k,v])=>`• ${k}: ${v}`).join("\n"); }
+    buildSliders(); loadMetrics();
+    document.querySelector('[data-preset="sunny"]').click();
+  }catch(e){ showError("Tidak bisa terhubung ke backend: " + e.message); }
+}
+init();
+</script>
+</body>
+</html>
